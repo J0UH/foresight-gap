@@ -2,6 +2,8 @@
 
 Measure how much of perfect-foresight battery revenue a day-ahead electricity price forecast captures, in EUR/MW, on your own machine.
 
+**Live app:** [j0uh.github.io/foresight-gap](https://j0uh.github.io/foresight-gap/) (runs 100% client-side under `Content-Security-Policy: connect-src 'none'`)
+
 `foresight-gap` is an open-source measuring instrument for 15-minute European day-ahead price forecasts (starting with Germany/Luxembourg, `DE-LU`). It solves a reference battery dispatch dynamic program on forecast prices, settles the resulting physical schedule against realized day-ahead prices, and reports revenue capture with paired day-level bootstrap confidence intervals.
 
 It is not a commercial dispatch optimizer and does not ship synthetic or mocked vendor curves. Every price curve in this repository is either measured (`Bundesnetzagentur | SMARD.de` via Fraunhofer ISE Energy-Charts), computed from an explicit baseline or local CSV, or cited in prose from a published study.
