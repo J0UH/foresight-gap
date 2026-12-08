@@ -51,6 +51,30 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     return val;
   };
 
+  const parseNum = (
+    raw: string,
+    flag: string,
+    bounds: { min?: number; minExclusive?: number; max?: number; integer?: boolean } = {},
+  ): number => {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) {
+      throw new Error(`Invalid numeric value for ${flag}: "${raw}"`);
+    }
+    if (bounds.integer && !Number.isInteger(n)) {
+      throw new Error(`${flag} must be an integer (got "${raw}")`);
+    }
+    if (bounds.min !== undefined && n < bounds.min) {
+      throw new Error(`${flag} must be >= ${bounds.min} (got ${n})`);
+    }
+    if (bounds.minExclusive !== undefined && n <= bounds.minExclusive) {
+      throw new Error(`${flag} must be > ${bounds.minExclusive} (got ${n})`);
+    }
+    if (bounds.max !== undefined && n > bounds.max) {
+      throw new Error(`${flag} must be <= ${bounds.max} (got ${n})`);
+    }
+    return n;
+  };
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--") continue;
@@ -91,23 +115,23 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         i++;
         break;
       case "--duration":
-        durationHours = Number(nextValue(i, arg));
+        durationHours = parseNum(nextValue(i, arg), arg, { minExclusive: 0 });
         i++;
         break;
       case "--rte":
-        roundTripEfficiency = Number(nextValue(i, arg));
+        roundTripEfficiency = parseNum(nextValue(i, arg), arg, { minExclusive: 0, max: 1 });
         i++;
         break;
       case "--soc-min":
-        socMin = Number(nextValue(i, arg));
+        socMin = parseNum(nextValue(i, arg), arg, { min: 0, max: 1 });
         i++;
         break;
       case "--soc-max":
-        socMax = Number(nextValue(i, arg));
+        socMax = parseNum(nextValue(i, arg), arg, { min: 0, max: 1 });
         i++;
         break;
       case "--cycles":
-        maxCyclesPerDay = Number(nextValue(i, arg));
+        maxCyclesPerDay = parseNum(nextValue(i, arg), arg, { min: 0 });
         i++;
         break;
       case "--cycle-basis": {
@@ -120,16 +144,20 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         break;
       }
       case "--delta":
-        deltaMwh = Number(nextValue(i, arg));
+        deltaMwh = parseNum(nextValue(i, arg), arg, { minExclusive: 0 });
         i++;
         break;
       case "--resamples":
-        resamples = Number(nextValue(i, arg));
+        resamples = parseNum(nextValue(i, arg), arg, { min: 1, integer: true });
         i++;
         break;
       default:
         throw new Error(`Unknown option: ${arg}`);
     }
+  }
+
+  if (socMax <= socMin) {
+    throw new Error(`--soc-max (${socMax}) must be greater than --soc-min (${socMin})`);
   }
 
   return {

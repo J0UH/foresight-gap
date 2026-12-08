@@ -1,7 +1,7 @@
 [
   {
     "id": "q1-2026",
-    "label": "Q1 2026 (90 days)",
+    "label": "Q1 2026 (90d)",
     "zone": "DE-LU",
     "unit": "EUR/MWh",
     "resolutionMinutes": 15,
@@ -14,8 +14,8 @@
       "provider": "Fraunhofer ISE Energy-Charts API",
       "upstreamSource": "Bundesnetzagentur | SMARD.de",
       "license": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de",
-      "endpoint": "https://api.energy-charts.info/price?bzn=DE-LU&start=2025-12-24&end=2026-03-31",
-      "fetchedAtUtc": "2026-12-08T09:51:57.656Z",
+      "endpoint": "https://api.energy-charts.info/price?bzn=DE-LU&start=2025-12-20&end=2026-03-31",
+      "fetchedAtUtc": "2026-12-08T10:30:01.237Z",
       "rawSha256": "516f33d4d195b7afe332fe23ffec59080b22f65c06f388db0eacc2b71cb12411"
     },
     "dayCount": 102,
@@ -25,7 +25,7 @@
   },
   {
     "id": "sep-2026",
-    "label": "Sep 2026 spikes (30 days)",
+    "label": "Sep 2026 (30d)",
     "zone": "DE-LU",
     "unit": "EUR/MWh",
     "resolutionMinutes": 15,
@@ -39,7 +39,7 @@
       "upstreamSource": "Bundesnetzagentur | SMARD.de",
       "license": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de",
       "endpoint": "https://api.energy-charts.info/price?bzn=DE-LU&start=2026-08-25&end=2026-09-30",
-      "fetchedAtUtc": "2026-12-08T09:51:57.656Z",
+      "fetchedAtUtc": "2026-12-08T10:30:01.237Z",
       "rawSha256": "2660a28232ce914c314400ca49cdc303a0cb400819fc1be2e23e92962597b107"
     },
     "dayCount": 37,
@@ -49,7 +49,7 @@
   },
   {
     "id": "nov-dec-2026",
-    "label": "Nov–Dec 2026 (28 days)",
+    "label": "Nov-Dec 2026 (28d)",
     "zone": "DE-LU",
     "unit": "EUR/MWh",
     "resolutionMinutes": 15,
@@ -63,7 +63,7 @@
       "upstreamSource": "Bundesnetzagentur | SMARD.de",
       "license": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de",
       "endpoint": "https://api.energy-charts.info/price?bzn=DE-LU&start=2026-11-03&end=2026-12-07",
-      "fetchedAtUtc": "2026-12-08T09:51:57.656Z",
+      "fetchedAtUtc": "2026-12-08T10:30:01.237Z",
       "rawSha256": "91b73f88735d2906edbc0345e871a9833ee394be6b42a37d714b16a3e1b4add6"
     },
     "dayCount": 35,

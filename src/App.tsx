@@ -64,6 +64,7 @@ export function App() {
   const [cyclesStr, setCyclesStr] = useState<string>("1.5");
   const [socStr, setSocStr] = useState<string>("0.10-0.90");
   const [customCsv, setCustomCsv] = useState<{ fileName: string; rawText: string } | null>(null);
+  const [windowDragging, setWindowDragging] = useState(false);
 
   const snapshot = useMemo(() => getSnapshot(periodId), [periodId]);
   const [selectedDate, setSelectedDate] = useState<string>(snapshot.defaultDay);
@@ -76,14 +77,16 @@ export function App() {
 
   const spec: BatterySpec = useMemo(() => {
     const [minS, maxS] = socStr.split("-").map(Number);
+    const durationHours = Number(durationStr);
     return {
       ...DEFAULT_RETWIN_SPEC,
-      durationHours: Number(durationStr),
+      durationHours,
       roundTripEfficiency: Number(rteStr),
       maxCyclesPerDay: Number(cyclesStr),
       socMin: minS ?? 0.1,
       socMax: maxS ?? 0.9,
-      chargeSubsteps: 4,
+      // Use 2 substeps for 4h interactive runs to keep worst-case solve time responsive (<1s)
+      chargeSubsteps: durationHours >= 4 ? 2 : 4,
     };
   }, [durationStr, rteStr, cyclesStr, socStr]);
 
@@ -117,7 +120,7 @@ export function App() {
         {
           reference,
           compareToD1: true,
-          bootstrapResamples: 1000,
+          bootstrapResamples: 2000,
         },
       );
     }
@@ -127,10 +130,20 @@ export function App() {
     const forecastByDate = buildPersistenceForecast(snapshot, lag);
     return evaluateForecast(snapshot, label, forecastByDate, spec, {
       reference,
+      ...(lag === 1 ? { precomputedForecastByDate: reference.d1ByDate } : {}),
       compareToD1: true,
-      bootstrapResamples: 1000,
+      bootstrapResamples: 2000,
     });
   }, [snapshot, source, spec, reference, usingCustomCsv, csvParseState.parsed, customCsv]);
+
+  // Ensure selectedDate always points to a day present in summary.days (important for partial CSVs)
+  useEffect(() => {
+    if (summary.days.length === 0) return;
+    if (!summary.days.some((d) => d.date === selectedDate)) {
+      setSelectedDate(summary.days[0]!.date);
+      setHoveredDate(null);
+    }
+  }, [summary.days, selectedDate]);
 
   const worstGapDate = useMemo(() => {
     let best = summary.days[0]?.date ?? snapshot.defaultDay;
@@ -144,21 +157,31 @@ export function App() {
     return best;
   }, [summary.days, snapshot.defaultDay]);
 
-  const activeDate = hoveredDate ?? selectedDate;
+  const effectiveSelectedDate = summary.days.some((d) => d.date === selectedDate)
+    ? selectedDate
+    : (summary.days[0]?.date ?? snapshot.defaultDay);
+
+  const activeDate =
+    hoveredDate && summary.days.some((d) => d.date === hoveredDate)
+      ? hoveredDate
+      : effectiveSelectedDate;
+
   const activeDayIdx = useMemo(() => {
     const idx = summary.days.findIndex((d) => d.date === activeDate);
     return idx >= 0 ? idx : 0;
   }, [summary.days, activeDate]);
 
   const selectedDayIdx = useMemo(() => {
-    const idx = summary.days.findIndex((d) => d.date === selectedDate);
+    const idx = summary.days.findIndex((d) => d.date === effectiveSelectedDate);
     return idx >= 0 ? idx : 0;
-  }, [summary.days, selectedDate]);
+  }, [summary.days, effectiveSelectedDate]);
 
   const activeDay = summary.days[activeDayIdx] ?? summary.days[0]!;
 
+  // Keyboard arrow stepping across delivery days (clears hover pin so detail tracks selection)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.metaKey || e.ctrlKey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -168,15 +191,59 @@ export function App() {
       }
       if (e.key === "ArrowLeft" && selectedDayIdx > 0) {
         e.preventDefault();
+        setHoveredDate(null);
         setSelectedDate(summary.days[selectedDayIdx - 1]!.date);
       } else if (e.key === "ArrowRight" && selectedDayIdx < summary.days.length - 1) {
         e.preventDefault();
+        setHoveredDate(null);
         setSelectedDate(summary.days[selectedDayIdx + 1]!.date);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedDayIdx, summary.days]);
+
+  // Window-level CSV drag-and-drop so a dropped file never navigates the browser away
+  useEffect(() => {
+    let dragDepth = 0;
+    const onDragEnter = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) {
+        e.preventDefault();
+        dragDepth++;
+        setWindowDragging(true);
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDragLeave = () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setWindowDragging(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      dragDepth = 0;
+      setWindowDragging(false);
+      const file = e.dataTransfer?.files[0];
+      if (!file) return;
+      e.preventDefault();
+      void file.text().then((rawText) => {
+        setCustomCsv({ fileName: file.name, rawText });
+        setSource("csv");
+      });
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   const handleDownloadTemplate = () => {
     const csv = generateCsvTemplate(snapshot);
@@ -202,6 +269,11 @@ export function App() {
       ? "last week's prices (D-7)"
       : "yesterday's prices (D-1)";
 
+  const partialCoverageNote =
+    summary.daysEvaluated < summary.totalEvalDays
+      ? ` on the ${summary.daysEvaluated} of ${summary.totalEvalDays} days it covers`
+      : "";
+
   const ci = summary.bootstrap.captureRatioCi95;
   const deltaComp = summary.baselineComparison;
   const deltaEurCi = summary.bootstrap.deltaEurPerMwCi95;
@@ -209,7 +281,7 @@ export function App() {
   const showDeltaLine = (source === "d7" || usingCustomCsv) && deltaComp && deltaEurCi && deltaCapCi;
 
   return (
-    <main className="page">
+    <main className={`page ${windowDragging ? "is-window-dragging" : ""}`}>
       <header className="masthead">
         <div className="masthead-brand">
           <span className="wordmark">foresight-gap</span>
@@ -217,12 +289,18 @@ export function App() {
         </div>
         <div className="masthead-meta">
           <span>DE-LU 15-min MTU</span>
-          <span
-            className="csp-pill"
-            title="Production build enforces Content-Security-Policy: connect-src 'none'. Local CSV files never leave the browser."
-          >
-            connect-src &apos;none&apos;
-          </span>
+          {import.meta.env.PROD ? (
+            <span
+              className="csp-pill"
+              title="Production build enforces Content-Security-Policy: connect-src 'none'. Local CSV files never leave the browser."
+            >
+              connect-src &apos;none&apos;
+            </span>
+          ) : (
+            <span className="csp-pill" title="Strict CSP connect-src 'none' is injected in production builds">
+              dev mode
+            </span>
+          )}
         </div>
       </header>
 
@@ -234,7 +312,8 @@ export function App() {
           options={PERIOD_OPTIONS}
           onChange={setPeriodId}
         />
-        , dispatching on {forecastProse} earned a 1 MW /{" "}
+        , dispatching on {forecastProse}
+        {partialCoverageNote} earned a 1 MW /{" "}
         <InlineParam
           ariaLabel="Battery duration"
           value={durationStr}
@@ -340,7 +419,7 @@ export function App() {
             className={`seg-btn ${source === "csv" ? "is-active" : ""}`}
             onClick={() => setSource("csv")}
           >
-            {customCsv ? `CSV: ${customCsv.fileName}` : "Your CSV / GridCast (local)"}
+            {customCsv ? `CSV: ${customCsv.fileName}` : "Your forecast CSV (local)"}
           </button>
         </div>
 
@@ -368,9 +447,12 @@ export function App() {
 
       <DayStrip
         days={summary.days}
-        selectedDate={selectedDate}
+        selectedDate={effectiveSelectedDate}
         hoveredDate={hoveredDate}
-        onSelectDate={setSelectedDate}
+        onSelectDate={(date) => {
+          setSelectedDate(date);
+          setHoveredDate(null);
+        }}
         onHoverDate={setHoveredDate}
       />
 
@@ -379,13 +461,20 @@ export function App() {
         forecastLabel={summary.forecastLabel}
         hasPrev={selectedDayIdx > 0}
         hasNext={selectedDayIdx < summary.days.length - 1}
-        onPrev={() => setSelectedDate(summary.days[Math.max(0, selectedDayIdx - 1)]!.date)}
-        onNext={() =>
+        onPrev={() => {
+          setHoveredDate(null);
+          setSelectedDate(summary.days[Math.max(0, selectedDayIdx - 1)]!.date);
+        }}
+        onNext={() => {
+          setHoveredDate(null);
           setSelectedDate(
             summary.days[Math.min(summary.days.length - 1, selectedDayIdx + 1)]!.date,
-          )
-        }
-        onJumpWorstGap={() => setSelectedDate(worstGapDate)}
+          );
+        }}
+        onJumpWorstGap={() => {
+          setHoveredDate(null);
+          setSelectedDate(worstGapDate);
+        }}
         isWorstGapDay={activeDay.date === worstGapDate}
       />
 

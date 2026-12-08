@@ -30,6 +30,10 @@ describe("score CLI", () => {
 
     expect(() => parseCliArgs(["--period", "unknown"])).toThrow(/Unknown --period/);
     expect(() => parseCliArgs(["--baseline", "d3"])).toThrow(/Invalid --baseline/);
+    expect(() => parseCliArgs(["--duration", "abc"])).toThrow(/Invalid numeric value/);
+    expect(() => parseCliArgs(["--resamples", "abc"])).toThrow(/Invalid numeric value/);
+    expect(() => parseCliArgs(["--rte", "1.5"])).toThrow(/<= 1/);
+    expect(() => parseCliArgs(["--soc-min", "0.9", "--soc-max", "0.1"])).toThrow(/greater than/);
   });
 
   it("scores a local CSV file and emits valid JSON output", () => {

@@ -56,15 +56,17 @@ export function DayStrip({
     const ceilMax = Math.ceil(maxVal / 50) * 50;
     const floorMin = minVal < 0 ? Math.floor(minVal / 50) * 50 : 0;
 
-    // Pick ~5 readable x-axis date ticks (start, month starts or evenly spaced, end)
+    // Pick up to ~5 readable x-axis date ticks without duplicates on short partial windows
     const ticks: number[] = [];
     if (days.length > 0) {
       ticks.push(0);
       const step = Math.max(1, Math.round(days.length / 5));
       for (let i = step; i < days.length - Math.floor(step / 2); i += step) {
-        ticks.push(i);
+        if (!ticks.includes(i)) ticks.push(i);
       }
-      if (days.length > 1) ticks.push(days.length - 1);
+      if (!ticks.includes(days.length - 1)) {
+        ticks.push(days.length - 1);
+      }
     }
 
     return {
@@ -97,13 +99,14 @@ export function DayStrip({
         </div>
       </div>
 
-      <svg
-        className="chart-svg"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        role="img"
-        aria-label="Bar strip comparing daily perfect foresight revenue against forecast captured revenue"
-        onMouseLeave={() => onHoverDate(null)}
-      >
+      <div className="chart-scroll">
+        <svg
+          className="chart-svg"
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          role="img"
+          aria-label="Bar strip comparing daily perfect foresight revenue against forecast captured revenue"
+          onMouseLeave={() => onHoverDate(null)}
+        >
         {/* Subtle horizontal reference lines */}
         <line
           x1={PAD_LEFT}
@@ -240,7 +243,7 @@ export function DayStrip({
           if (worstIdx < 0) return null;
           const worstDay = days[worstIdx]!;
           const cx = PAD_LEFT + (worstIdx + 0.5) * barSlot;
-          const anchor = cx > WIDTH - 170 ? "end" : cx < PAD_LEFT + 140 ? "start" : "middle";
+          const anchor = cx > WIDTH - 180 ? "end" : cx < PAD_LEFT + 130 ? "start" : "middle";
           const xText = anchor === "end" ? cx - 6 : anchor === "start" ? cx + 6 : cx;
           return (
             <text
@@ -274,7 +277,8 @@ export function DayStrip({
             </text>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </section>
   );
 }

@@ -92,6 +92,8 @@ export function computeReferenceSchedules(
 
 export interface EvaluateOptions {
   readonly reference?: ReferenceSchedules;
+  /** Optional precomputed settled schedules for the forecast itself (avoids re-solving D-1). */
+  readonly precomputedForecastByDate?: ReadonlyMap<string, SettledDaySchedule>;
   readonly compareToD1?: boolean;
   readonly bootstrapResamples?: number;
   readonly bootstrapSeed?: number;
@@ -133,7 +135,9 @@ export function evaluateForecast(
     const perfectSchedule =
       reference.perfectByDate.get(day.date) ??
       solveAndSettle(day.pricesEurMwh, day.pricesEurMwh, spec);
-    const forecastSchedule = solveAndSettle(fPrices, day.pricesEurMwh, spec);
+    const forecastSchedule =
+      options.precomputedForecastByDate?.get(day.date) ??
+      solveAndSettle(fPrices, day.pricesEurMwh, spec);
     const baselineSchedule = compareToD1 ? reference.d1ByDate.get(day.date) : undefined;
 
     const spreadEurMwh = dailySpread(day.pricesEurMwh);

@@ -27,7 +27,14 @@ function splitRow(line: string, delimiter: string): string[] {
     .map((cell) => cell.trim().replace(/^"(.*)"$/, "$1").trim());
 }
 
-function parseTimestampSeconds(raw: string): number | null {
+interface ParsedTimestamp {
+  readonly unixSec: number;
+  readonly assumedUtc: boolean;
+}
+
+const HAS_TZ_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
+
+function parseTimestampSeconds(raw: string): ParsedTimestamp | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
 
@@ -36,25 +43,57 @@ function parseTimestampSeconds(raw: string): number | null {
     const num = Number(trimmed);
     if (!Number.isFinite(num)) return null;
     // Heuristic: values >= 1e12 are milliseconds
-    return Math.abs(num) >= 1e12 ? Math.round(num / 1000) : Math.round(num);
+    return {
+      unixSec: Math.abs(num) >= 1e12 ? Math.round(num / 1000) : Math.round(num),
+      assumedUtc: false,
+    };
   }
 
-  // ISO-8601 datetime string (replace space separator if present)
+  // ISO-8601 datetime string (replace space separator if present).
+  // When no timezone offset or Z is present, interpret explicitly as UTC rather than local machine TZ.
   const normalized = trimmed.includes("T") ? trimmed : trimmed.replace(" ", "T");
-  const ms = Date.parse(normalized);
+  const hasTz = HAS_TZ_RE.test(normalized);
+  const withTz = hasTz ? normalized : `${normalized}Z`;
+  const ms = Date.parse(withTz);
   if (Number.isNaN(ms)) return null;
-  return Math.round(ms / 1000);
+  return { unixSec: Math.round(ms / 1000), assumedUtc: !hasTz };
 }
 
-function parsePriceNumber(raw: string): number | null {
+function parsePriceNumber(
+  raw: string,
+  allowDecimalComma: boolean,
+): { value: number; convertedComma: boolean } | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
+  if (allowDecimalComma && /^-?\d+,\d+$/.test(trimmed)) {
+    const num = Number(trimmed.replace(",", "."));
+    return Number.isFinite(num) ? { value: num, convertedComma: true } : null;
+  }
   const num = Number(trimmed);
-  return Number.isFinite(num) ? num : null;
+  return Number.isFinite(num) ? { value: num, convertedComma: false } : null;
 }
 
 function isIsoDate(raw: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+}
+
+function detectHourlyFlat(forecastByDate: ReadonlyMap<string, readonly number[]>): boolean {
+  let totalHours = 0;
+  let flatHours = 0;
+  for (const prices of forecastByDate.values()) {
+    for (let i = 0; i + 3 < prices.length; i += 4) {
+      totalHours++;
+      const p0 = prices[i]!;
+      if (
+        Math.abs(prices[i + 1]! - p0) < 1e-9 &&
+        Math.abs(prices[i + 2]! - p0) < 1e-9 &&
+        Math.abs(prices[i + 3]! - p0) < 1e-9
+      ) {
+        flatHours++;
+      }
+    }
+  }
+  return totalHours > 0 && flatHours / totalHours >= 0.5;
 }
 
 /**
@@ -64,7 +103,7 @@ function isIsoDate(raw: string): boolean {
  *   1. Timestamp + price (2+ columns):
  *        timestamp_utc,forecast_eur_mwh
  *        2026-01-01T00:00:00Z,64.20
- *      (ISO-8601 with timezone or Unix seconds/milliseconds; matches snapshot unixSeconds.)
+ *      (ISO-8601 with timezone, ISO-8601 treated as UTC with warning, or Unix seconds/ms.)
  *   2. Date + interval index + price (3+ columns):
  *        date,interval,forecast_eur_mwh
  *        2026-01-01,0,64.20
@@ -84,6 +123,7 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
   }
 
   const delimiter = detectDelimiter(lines[0]!);
+  const allowDecimalComma = delimiter !== ",";
   const firstCells = splitRow(lines[0]!, delimiter);
   if (firstCells.length < 2) {
     throw new Error(
@@ -96,9 +136,10 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
     firstCells.length >= 3 &&
     isIsoDate(firstCells[0]!) &&
     /^\d+$/.test(firstCells[1]!) &&
-    parsePriceNumber(firstCells[2]!) !== null;
+    parsePriceNumber(firstCells[2]!, allowDecimalComma) !== null;
   const firstLooksLikeTimestampData =
-    parseTimestampSeconds(firstCells[0]!) !== null && parsePriceNumber(firstCells[1]!) !== null;
+    parseTimestampSeconds(firstCells[0]!) !== null &&
+    parsePriceNumber(firstCells[1]!, allowDecimalComma) !== null;
 
   const hasHeader = !firstLooksLikeDateIntervalData && !firstLooksLikeTimestampData;
   const dataLines = hasHeader ? lines.slice(1) : lines;
@@ -116,6 +157,8 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
   const warnings: string[] = [];
   let ignoredRows = 0;
   let duplicateRows = 0;
+  let convertedCommas = 0;
+  let assumedUtcCount = 0;
 
   if (isDateIntervalFormat) {
     const rawByDate = new Map<string, Map<number, number>>();
@@ -133,12 +176,13 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
         throw new Error(`Row ${idx + (hasHeader ? 2 : 1)}: invalid date "${date}".`);
       }
       const interval = Number(cells[1]!);
-      const price = parsePriceNumber(cells[2]!);
-      if (!Number.isInteger(interval) || price === null) {
+      const parsedPrice = parsePriceNumber(cells[2]!, allowDecimalComma);
+      if (!Number.isInteger(interval) || parsedPrice === null) {
         throw new Error(
           `Row ${idx + (hasHeader ? 2 : 1)}: invalid interval or price ("${cells[1]}", "${cells[2]}").`,
         );
       }
+      if (parsedPrice.convertedComma) convertedCommas++;
       if (!evalDayByDate.has(date)) {
         ignoredRows++;
         continue;
@@ -154,7 +198,7 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
       if (dayMap.has(interval)) {
         duplicateRows++;
       }
-      dayMap.set(interval, price);
+      dayMap.set(interval, parsedPrice.value);
     }
 
     // Auto-detect 1-based intervals (1..96) vs 0-based (0..95)
@@ -166,6 +210,7 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
 
     const forecastByDate = new Map<string, readonly number[]>();
     const partialDays: string[] = [];
+    const truncatedDays: string[] = [];
 
     for (const day of evalDays) {
       const dayMap = rawByDate.get(day.date);
@@ -183,6 +228,9 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
       }
       if (complete) {
         forecastByDate.set(day.date, arr);
+        if (dayMap.size > n) {
+          truncatedDays.push(`${day.date} (used ${n} of ${dayMap.size})`);
+        }
       } else {
         partialDays.push(day.date);
       }
@@ -198,8 +246,22 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
         `Skipped ${partialDays.length} incomplete day(s): ${partialDays.slice(0, 3).join(", ")}${partialDays.length > 3 ? ", ..." : ""}.`,
       );
     }
+    if (truncatedDays.length > 0) {
+      warnings.push(`Ignored extra interval rows on ${truncatedDays.join(", ")}.`);
+    }
+    if (ignoredRows > 0) {
+      warnings.push(`Ignored ${ignoredRows} row(s) outside ${snapshot.label}.`);
+    }
     if (duplicateRows > 0) {
       warnings.push(`Overwrote ${duplicateRows} duplicate interval row(s) with later values.`);
+    }
+    if (convertedCommas > 0) {
+      warnings.push(`Converted ${convertedCommas} decimal-comma price value(s).`);
+    }
+    if (detectHourlyFlat(forecastByDate)) {
+      warnings.push(
+        "Detected hourly-flat intervals; ties within an hour resolve to acting as late as possible under the DP tie rule.",
+      );
     }
 
     return {
@@ -228,14 +290,17 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
     if (cells.length < 2) {
       throw new Error(`Row ${idx + (hasHeader ? 2 : 1)} has fewer than 2 columns.`);
     }
-    const ts = parseTimestampSeconds(cells[0]!);
-    const price = parsePriceNumber(cells[1]!);
-    if (ts === null || price === null) {
+    const parsedTs = parseTimestampSeconds(cells[0]!);
+    const parsedPrice = parsePriceNumber(cells[1]!, allowDecimalComma);
+    if (parsedTs === null || parsedPrice === null) {
       throw new Error(
         `Row ${idx + (hasHeader ? 2 : 1)}: could not parse timestamp "${cells[0]}" or price "${cells[1]}".`,
       );
     }
-    const slot = slotByUnix.get(ts);
+    if (parsedTs.assumedUtc) assumedUtcCount++;
+    if (parsedPrice.convertedComma) convertedCommas++;
+
+    const slot = slotByUnix.get(parsedTs.unixSec);
     if (!slot) {
       ignoredRows++;
       continue;
@@ -248,7 +313,7 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
     if (dayMap.has(slot.index)) {
       duplicateRows++;
     }
-    dayMap.set(slot.index, price);
+    dayMap.set(slot.index, parsedPrice.value);
   }
 
   const forecastByDate = new Map<string, readonly number[]>();
@@ -284,13 +349,29 @@ export function parseForecastCsv(csvText: string, snapshot: PriceSnapshot): Pars
       `No complete evaluation days matched ${snapshot.label} (${snapshot.evalStart} to ${snapshot.evalEnd}). Check UTC timestamps and 15-minute alignment.`,
     );
   }
+  if (assumedUtcCount > 0) {
+    warnings.push(
+      `Assumed UTC for ${assumedUtcCount} timestamp(s) without an explicit Z or timezone offset.`,
+    );
+  }
   if (partialDays.length > 0) {
     warnings.push(
       `Skipped ${partialDays.length} incomplete day(s): ${partialDays.slice(0, 3).join(", ")}${partialDays.length > 3 ? ", ..." : ""}.`,
     );
   }
+  if (ignoredRows > 0) {
+    warnings.push(`Ignored ${ignoredRows} row(s) outside ${snapshot.label}.`);
+  }
   if (duplicateRows > 0) {
     warnings.push(`Overwrote ${duplicateRows} duplicate timestamp row(s) with later values.`);
+  }
+  if (convertedCommas > 0) {
+    warnings.push(`Converted ${convertedCommas} decimal-comma price value(s).`);
+  }
+  if (detectHourlyFlat(forecastByDate)) {
+    warnings.push(
+      "Detected hourly-flat intervals; ties within an hour resolve to acting as late as possible under the DP tie rule.",
+    );
   }
 
   return {

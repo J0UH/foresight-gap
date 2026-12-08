@@ -106,7 +106,7 @@ export function DayDetail({
 
     const rawSpan = Math.max(20, maxP - minP);
     const step = niceStep(rawSpan);
-    const lo = Math.min(0, Math.floor((minP - rawSpan * 0.06) / step) * step);
+    const lo = minP < 0 ? Math.floor((minP - rawSpan * 0.06) / step) * step : 0;
     const hi = Math.ceil((maxP + rawSpan * 0.08) / step) * step;
 
     const ticks: number[] = [];
@@ -149,17 +149,20 @@ export function DayDetail({
   }, [day, n]);
 
   const hourTicks = useMemo(() => {
-    // Label every ~6 hours using actual Europe/Berlin timestamps
-    const indices = [0, Math.round(n * 0.25), Math.round(n * 0.5), Math.round(n * 0.75), n - 1];
-    return indices.map((idx, pos) => ({
-      idx,
-      x: pos === indices.length - 1 ? PAD_LEFT + plotW : xOfIdx(idx),
-      label:
-        pos === indices.length - 1
-          ? "24:00"
-          : formatBerlinTime(day.unixSeconds[idx] ?? 0),
-    }));
-  }, [day.unixSeconds, n]);
+    // Pick exact Europe/Berlin on-the-hour ticks (works cleanly on 92- and 100-interval DST days)
+    const wanted = new Set(["00:00", "06:00", "12:00", "18:00"]);
+    const out: Array<{ x: number; label: string }> = [];
+    const seen = new Set<string>();
+    for (let idx = 0; idx < n; idx++) {
+      const label = formatBerlinTime(day.unixSeconds[idx] ?? 0);
+      if (wanted.has(label) && !seen.has(label)) {
+        seen.add(label);
+        out.push({ x: xOfIdx(idx), label });
+      }
+    }
+    out.push({ x: PAD_LEFT + plotW, label: "24:00" });
+    return out;
+  }, [day.unixSeconds, n, plotW]);
 
   // Direct end-of-line label positions with simple anti-overlap nudge
   const lastActualY = yOfPrice(day.actualPrices[n - 1] ?? 0);
@@ -246,23 +249,24 @@ export function DayDetail({
         </div>
       </div>
 
-      <svg
-        className="chart-svg"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        role="img"
-        aria-label={`15-minute price curves and battery dispatch for ${day.date}`}
-        onMouseLeave={() => setHoverIdx(null)}
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH;
-          if (svgX < PAD_LEFT || svgX > PAD_LEFT + plotW) {
-            setHoverIdx(null);
-            return;
-          }
-          const idx = Math.min(n - 1, Math.max(0, Math.floor(((svgX - PAD_LEFT) / plotW) * n)));
-          setHoverIdx(idx);
-        }}
-      >
+      <div className="chart-scroll">
+        <svg
+          className="chart-svg"
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          role="img"
+          aria-label={`15-minute price curves and battery dispatch for ${day.date}`}
+          onMouseLeave={() => setHoverIdx(null)}
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH;
+            if (svgX < PAD_LEFT || svgX > PAD_LEFT + plotW) {
+              setHoverIdx(null);
+              return;
+            }
+            const idx = Math.min(n - 1, Math.max(0, Math.floor(((svgX - PAD_LEFT) / plotW) * n)));
+            setHoverIdx(idx);
+          }}
+        >
         {/* Negative-price shaded band */}
         {hasNegative && zeroPriceY < PRICE_BOTTOM && (
           <rect
@@ -289,7 +293,7 @@ export function DayDetail({
                 strokeDasharray={isZero ? undefined : "2 3"}
               />
               <text x={PAD_LEFT - 8} y={y + 3.5} textAnchor="end" className="chart-axis-text">
-                €{tick}
+                {tick < 0 ? `-€${Math.abs(tick)}` : `€${tick}`}
               </text>
             </g>
           );
@@ -482,7 +486,8 @@ export function DayDetail({
         >
           Berlin
         </text>
-      </svg>
+        </svg>
+      </div>
 
       {/* Fixed-height single-line scrub readout */}
       <div className="chart-readout">

@@ -105,7 +105,7 @@ describe("end-to-end Q1 2026 DE-LU evaluation sanity", () => {
     });
 
     expect(summary.daysEvaluated).toBe(90);
-    // Reference numbers verified against independent Python DP on identical SMARD/Energy-Charts Q1 2026 data
+    // Sanity bounds on measured Q1 2026 DE-LU SMARD/Energy-Charts snapshot
     expect(summary.maeEurMwh).toBeGreaterThan(27.0);
     expect(summary.maeEurMwh).toBeLessThan(28.2);
     expect(summary.meanDailySpearman).toBeGreaterThan(0.7);
@@ -194,5 +194,34 @@ describe("local CSV forecast parser", () => {
     expect(() =>
       parseForecastCsv("timestamp_utc,forecast_eur_mwh\n2020-01-01T00:00:00Z,50\n", sep),
     ).toThrow(/No complete evaluation days/i);
+  });
+
+  it("interprets timezone-less ISO timestamps explicitly as UTC with a warning", () => {
+    const q1 = getSnapshot("q1-2026");
+    const withZ = generateCsvTemplate(q1);
+    const withoutZ = withZ.replace(/\.000Z,/g, ",");
+    const parsedWithZ = parseForecastCsv(withZ, q1);
+    const parsedNoZ = parseForecastCsv(withoutZ, q1);
+
+    expect(parsedNoZ.matchedDays).toBe(90);
+    expect(parsedNoZ.forecastByDate.get("2026-01-15")).toEqual(
+      parsedWithZ.forecastByDate.get("2026-01-15"),
+    );
+    expect(parsedNoZ.warnings.some((w) => /Assumed UTC/i.test(w))).toBe(true);
+  });
+
+  it("accepts semicolon decimal-comma prices and warns on hourly-flat inputs", () => {
+    const sep = getSnapshot("sep-2026");
+    const day0 = getEvalDays(sep)[0]!;
+    const lines = ["timestamp_utc;forecast_eur_mwh"];
+    day0.unixSeconds.forEach((ts, idx) => {
+      const hourVal = 50 + Math.floor(idx / 4) * 3;
+      const iso = new Date(ts * 1000).toISOString();
+      lines.push(`${iso};${hourVal.toFixed(2).replace(".", ",")}`);
+    });
+    const parsed = parseForecastCsv(lines.join("\n"), sep);
+    expect(parsed.matchedDays).toBe(1);
+    expect(parsed.warnings.some((w) => /decimal-comma/i.test(w))).toBe(true);
+    expect(parsed.warnings.some((w) => /hourly-flat/i.test(w))).toBe(true);
   });
 });

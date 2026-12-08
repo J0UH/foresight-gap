@@ -4,7 +4,7 @@
  * groups by Europe/Berlin delivery day, and writes versioned snapshots with SHA-256 provenance.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 interface EnergyChartsResponse {
@@ -45,33 +45,30 @@ interface PriceSnapshot {
 const WINDOWS = [
   {
     id: "q1-2026",
-    label: "Q1 2026 (90 days)",
-    fetchStart: "2025-12-24",
+    label: "Q1 2026 (90d)",
+    fetchStart: "2025-12-20",
     fetchEnd: "2026-03-31",
     evalStart: "2026-01-01",
     evalEnd: "2026-03-31",
     defaultDay: "2026-03-04",
-    localSeed: "/tmp/bess_data/q1.json",
   },
   {
     id: "sep-2026",
-    label: "Sep 2026 spikes (30 days)",
+    label: "Sep 2026 (30d)",
     fetchStart: "2026-08-25",
     fetchEnd: "2026-09-30",
     evalStart: "2026-09-01",
     evalEnd: "2026-09-30",
     defaultDay: "2026-09-14",
-    localSeed: "",
   },
   {
     id: "nov-dec-2026",
-    label: "Nov–Dec 2026 (28 days)",
+    label: "Nov-Dec 2026 (28d)",
     fetchStart: "2026-11-03",
     fetchEnd: "2026-12-07",
     evalStart: "2026-11-10",
     evalEnd: "2026-12-07",
     defaultDay: "2026-12-03",
-    localSeed: "",
   },
 ] as const;
 
@@ -140,15 +137,9 @@ async function main() {
 
   for (const w of WINDOWS) {
     const endpoint = `https://api.energy-charts.info/price?bzn=DE-LU&start=${w.fetchStart}&end=${w.fetchEnd}`;
-    let rawText: string;
-    if (w.localSeed && existsSync(w.localSeed)) {
-      rawText = readFileSync(w.localSeed, "utf8");
-      console.log(`Loaded local seed for ${w.id}: ${w.localSeed}`);
-    } else {
-      console.log(`Fetching ${w.id} from ${endpoint}...`);
-      rawText = await fetchWithBackoff(endpoint);
-      await sleep(2200);
-    }
+    console.log(`Fetching ${w.id} from ${endpoint}...`);
+    const rawText = await fetchWithBackoff(endpoint);
+    await sleep(2200);
     const rawSha256 = createHash("sha256").update(rawText).digest("hex");
     const parsed = JSON.parse(rawText) as EnergyChartsResponse;
     const days = groupByBerlinDay(parsed);

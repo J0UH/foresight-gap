@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Measure how much of perfect-foresight battery revenue a day-ahead electricity price forecast captures, in EUR/MW, locally.",
   "license": "MIT",
+  "packageManager": "pnpm@12.11.2",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
