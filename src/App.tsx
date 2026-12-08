@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { buildPersistenceForecast } from "./core/baselines.js";
+import { generateCsvTemplate, parseForecastCsv, type ParsedCsvForecast } from "./core/csv.js";
 import { computeReferenceSchedules, evaluateForecast } from "./core/evaluate.js";
 import { DEFAULT_RETWIN_SPEC, type BatterySpec } from "./core/types.js";
 import { getSnapshot, SNAPSHOTS } from "./data/datasets.js";
 import type { PriceSnapshot } from "./data/types.js";
+import { CsvDropControl } from "./ui/CsvDropControl.js";
 import { DayDetail } from "./ui/DayDetail.js";
 import { DayStrip } from "./ui/DayStrip.js";
 import { InlineParam, type InlineParamOption } from "./ui/InlineParam.js";
 import { PublishedContext } from "./ui/PublishedContext.js";
 
-type ForecastSource = "d1" | "d7";
+type ForecastSource = "d1" | "d7" | "csv";
 
 const PERIOD_OPTIONS: readonly InlineParamOption<PriceSnapshot["id"]>[] = SNAPSHOTS.map((s) => ({
   value: s.id,
@@ -61,6 +63,7 @@ export function App() {
   const [rteStr, setRteStr] = useState<string>("0.9025");
   const [cyclesStr, setCyclesStr] = useState<string>("1.5");
   const [socStr, setSocStr] = useState<string>("0.10-0.90");
+  const [customCsv, setCustomCsv] = useState<{ fileName: string; rawText: string } | null>(null);
 
   const snapshot = useMemo(() => getSnapshot(periodId), [periodId]);
   const [selectedDate, setSelectedDate] = useState<string>(snapshot.defaultDay);
@@ -84,13 +87,41 @@ export function App() {
     };
   }, [durationStr, rteStr, cyclesStr, socStr]);
 
+  const csvParseState = useMemo((): { parsed: ParsedCsvForecast | null; error: string | null } => {
+    if (!customCsv) return { parsed: null, error: null };
+    try {
+      return { parsed: parseForecastCsv(customCsv.rawText, snapshot), error: null };
+    } catch (err) {
+      return {
+        parsed: null,
+        error: err instanceof Error ? err.message : "Could not parse forecast CSV.",
+      };
+    }
+  }, [customCsv, snapshot]);
+
   // Cache perfect foresight and D-1 schedules per (snapshot, spec)
   const reference = useMemo(
     () => computeReferenceSchedules(snapshot, spec),
     [snapshot, spec],
   );
 
+  const usingCustomCsv = source === "csv" && csvParseState.parsed !== null && customCsv !== null;
+
   const summary = useMemo(() => {
+    if (usingCustomCsv && csvParseState.parsed && customCsv) {
+      return evaluateForecast(
+        snapshot,
+        customCsv.fileName,
+        csvParseState.parsed.forecastByDate,
+        spec,
+        {
+          reference,
+          compareToD1: true,
+          bootstrapResamples: 1000,
+        },
+      );
+    }
+
     const lag = source === "d7" ? 7 : 1;
     const label = source === "d7" ? "D-7 persistence" : "D-1 persistence";
     const forecastByDate = buildPersistenceForecast(snapshot, lag);
@@ -99,7 +130,7 @@ export function App() {
       compareToD1: true,
       bootstrapResamples: 1000,
     });
-  }, [snapshot, source, spec, reference]);
+  }, [snapshot, source, spec, reference, usingCustomCsv, csvParseState.parsed, customCsv]);
 
   const worstGapDate = useMemo(() => {
     let best = summary.days[0]?.date ?? snapshot.defaultDay;
@@ -126,7 +157,6 @@ export function App() {
 
   const activeDay = summary.days[activeDayIdx] ?? summary.days[0]!;
 
-  // Keyboard arrow stepping across delivery days
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -148,14 +178,35 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedDayIdx, summary.days]);
 
-  const forecastProse =
-    source === "d1" ? "yesterday's prices (D-1)" : "last week's prices (D-7)";
+  const handleDownloadTemplate = () => {
+    const csv = generateCsvTemplate(snapshot);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `foresight-gap-template-${snapshot.id}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleLoadCsv = (fileName: string, rawText: string) => {
+    setCustomCsv({ fileName, rawText });
+    setSource("csv");
+  };
+
+  const forecastProse = usingCustomCsv
+    ? customCsv!.fileName
+    : source === "d7"
+      ? "last week's prices (D-7)"
+      : "yesterday's prices (D-1)";
 
   const ci = summary.bootstrap.captureRatioCi95;
   const deltaComp = summary.baselineComparison;
   const deltaEurCi = summary.bootstrap.deltaEurPerMwCi95;
   const deltaCapCi = summary.bootstrap.deltaCaptureRatioCi95;
-  const showDeltaLine = source !== "d1" && deltaComp && deltaEurCi && deltaCapCi;
+  const showDeltaLine = (source === "d7" || usingCustomCsv) && deltaComp && deltaEurCi && deltaCapCi;
 
   return (
     <main className="page">
@@ -166,8 +217,11 @@ export function App() {
         </div>
         <div className="masthead-meta">
           <span>DE-LU 15-min MTU</span>
-          <span className="csp-pill" title="Production build enforces connect-src 'none'">
-            local only
+          <span
+            className="csp-pill"
+            title="Production build enforces Content-Security-Policy: connect-src 'none'. Local CSV files never leave the browser."
+          >
+            connect-src &apos;none&apos;
           </span>
         </div>
       </header>
@@ -260,7 +314,7 @@ export function App() {
       </div>
 
       <div className="source-bar">
-        <div className="segmented" role="tablist" aria-label="Forecast baseline">
+        <div className="segmented" role="tablist" aria-label="Forecast source">
           <button
             type="button"
             role="tab"
@@ -279,8 +333,38 @@ export function App() {
           >
             D-7 persistence
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={source === "csv"}
+            className={`seg-btn ${source === "csv" ? "is-active" : ""}`}
+            onClick={() => setSource("csv")}
+          >
+            {customCsv ? `CSV: ${customCsv.fileName}` : "Your CSV / GridCast (local)"}
+          </button>
+        </div>
+
+        <div className="source-actions">
+          <button type="button" className="text-action" onClick={handleDownloadTemplate}>
+            Download 15-min CSV template
+          </button>
         </div>
       </div>
+
+      {source === "csv" && (
+        <CsvDropControl
+          snapshot={snapshot}
+          fileName={customCsv?.fileName ?? null}
+          parsed={csvParseState.parsed}
+          error={csvParseState.error}
+          onLoadCsv={handleLoadCsv}
+          onClearCsv={() => {
+            setCustomCsv(null);
+            setSource("d1");
+          }}
+          onDownloadTemplate={handleDownloadTemplate}
+        />
+      )}
 
       <DayStrip
         days={summary.days}
