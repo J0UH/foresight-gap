@@ -1,0 +1,33 @@
+{
+  "name": "foresight-gap",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Measure how much of perfect-foresight battery revenue a day-ahead electricity price forecast captures, in EUR/MW, locally.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "fetch-prices": "tsx scripts/fetch-prices.ts",
+    "score": "tsx src/cli/score.ts"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "fast-check": "^3.23.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}
