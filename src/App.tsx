@@ -1,46 +1,39 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildPersistenceForecast } from "./core/baselines.js";
-import { generateCsvTemplate, parseForecastCsv, type ParsedCsvForecast } from "./core/csv.js";
+import {
+  generateCsvTemplate,
+  generateSampleBlendCsv,
+  parseForecastCsv,
+  type ParsedCsvForecast,
+} from "./core/csv.js";
 import { computeReferenceSchedules, evaluateForecast } from "./core/evaluate.js";
 import { DEFAULT_RETWIN_SPEC, type BatterySpec } from "./core/types.js";
 import { getSnapshot, SNAPSHOTS } from "./data/datasets.js";
 import type { PriceSnapshot } from "./data/types.js";
-import { CsvDropControl } from "./ui/CsvDropControl.js";
 import { DayDetail } from "./ui/DayDetail.js";
 import { DayStrip } from "./ui/DayStrip.js";
-import { InlineParam, type InlineParamOption } from "./ui/InlineParam.js";
 import { PublishedContext } from "./ui/PublishedContext.js";
 
-type ForecastSource = "d1" | "d7" | "csv";
+type BaselineKind = "d1" | "d7";
 
-const PERIOD_OPTIONS: readonly InlineParamOption<PriceSnapshot["id"]>[] = SNAPSHOTS.map((s) => ({
-  value: s.id,
-  label: s.label,
-}));
+const PERIOD_LABELS: Record<PriceSnapshot["id"], string> = {
+  "q1-2026": "Q1 2026",
+  "sep-2026": "Sep 2026",
+  "nov-dec-2026": "Nov–Dec 2026",
+};
 
-const DURATION_OPTIONS: readonly InlineParamOption<string>[] = [
-  { value: "1", label: "1h" },
-  { value: "2", label: "2h" },
-  { value: "4", label: "4h" },
-];
-
-const RTE_OPTIONS: readonly InlineParamOption<string>[] = [
-  { value: "0.85", label: "85% RTE" },
-  { value: "0.9025", label: "90.25% RTE" },
-  { value: "0.95", label: "95% RTE" },
-];
-
-const CYCLES_OPTIONS: readonly InlineParamOption<string>[] = [
-  { value: "1", label: "1.0 cycle/day" },
-  { value: "1.5", label: "1.5 cycles/day" },
-  { value: "2", label: "2.0 cycles/day" },
-];
-
-const SOC_OPTIONS: readonly InlineParamOption<string>[] = [
-  { value: "0.10-0.90", label: "10–90% SoC" },
-  { value: "0.05-0.95", label: "5–95% SoC" },
-  { value: "0.00-1.00", label: "0–100% SoC" },
-];
+const DURATIONS = ["1", "2", "4"] as const;
+const RTES = [
+  { value: "0.85", label: "85%" },
+  { value: "0.9025", label: "90.25%" },
+  { value: "0.95", label: "95%" },
+] as const;
+const CYCLES = ["1", "1.5", "2"] as const;
+const SOCS = [
+  { value: "0.10-0.90", label: "10–90%" },
+  { value: "0.05-0.95", label: "5–95%" },
+  { value: "0.00-1.00", label: "0–100%" },
+] as const;
 
 function fmtEur(n: number): string {
   const sign = n < 0 ? "-" : "";
@@ -57,12 +50,15 @@ function fmtPct(ratio: number): string {
 }
 
 export function App() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [periodId, setPeriodId] = useState<PriceSnapshot["id"]>("q1-2026");
-  const [source, setSource] = useState<ForecastSource>("d1");
+  const [baseline, setBaseline] = useState<BaselineKind>("d1");
   const [durationStr, setDurationStr] = useState<string>("2");
   const [rteStr, setRteStr] = useState<string>("0.9025");
   const [cyclesStr, setCyclesStr] = useState<string>("1.5");
   const [socStr, setSocStr] = useState<string>("0.10-0.90");
+  const [specOpen, setSpecOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [customCsv, setCustomCsv] = useState<{ fileName: string; rawText: string } | null>(null);
   const [windowDragging, setWindowDragging] = useState(false);
 
@@ -85,7 +81,6 @@ export function App() {
       maxCyclesPerDay: Number(cyclesStr),
       socMin: minS ?? 0.1,
       socMax: maxS ?? 0.9,
-      // Use 2 substeps for 4h interactive runs to keep worst-case solve time responsive (<1s)
       chargeSubsteps: durationHours >= 4 ? 2 : 4,
     };
   }, [durationStr, rteStr, cyclesStr, socStr]);
@@ -102,13 +97,12 @@ export function App() {
     }
   }, [customCsv, snapshot]);
 
-  // Cache perfect foresight and D-1 schedules per (snapshot, spec)
   const reference = useMemo(
     () => computeReferenceSchedules(snapshot, spec),
     [snapshot, spec],
   );
 
-  const usingCustomCsv = source === "csv" && csvParseState.parsed !== null && customCsv !== null;
+  const usingCustomCsv = csvParseState.parsed !== null && customCsv !== null;
 
   const summary = useMemo(() => {
     if (usingCustomCsv && csvParseState.parsed && customCsv) {
@@ -125,8 +119,8 @@ export function App() {
       );
     }
 
-    const lag = source === "d7" ? 7 : 1;
-    const label = source === "d7" ? "D-7 persistence" : "D-1 persistence";
+    const lag = baseline === "d7" ? 7 : 1;
+    const label = baseline === "d7" ? "D-7 persistence" : "D-1 persistence";
     const forecastByDate = buildPersistenceForecast(snapshot, lag);
     return evaluateForecast(snapshot, label, forecastByDate, spec, {
       reference,
@@ -134,9 +128,8 @@ export function App() {
       compareToD1: true,
       bootstrapResamples: 2000,
     });
-  }, [snapshot, source, spec, reference, usingCustomCsv, csvParseState.parsed, customCsv]);
+  }, [snapshot, baseline, spec, reference, usingCustomCsv, csvParseState.parsed, customCsv]);
 
-  // Ensure selectedDate always points to a day present in summary.days (important for partial CSVs)
   useEffect(() => {
     if (summary.days.length === 0) return;
     if (!summary.days.some((d) => d.date === selectedDate)) {
@@ -178,10 +171,9 @@ export function App() {
 
   const activeDay = summary.days[activeDayIdx] ?? summary.days[0]!;
 
-  // Keyboard arrow stepping across delivery days (clears hover pin so detail tracks selection)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey || e.metaKey || e.ctrlKey) return;
+      if (drawerOpen || e.altKey || e.metaKey || e.ctrlKey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
@@ -201,9 +193,8 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedDayIdx, summary.days]);
+  }, [drawerOpen, selectedDayIdx, summary.days]);
 
-  // Window-level CSV drag-and-drop so a dropped file never navigates the browser away
   useEffect(() => {
     let dragDepth = 0;
     const onDragEnter = (e: DragEvent) => {
@@ -230,7 +221,6 @@ export function App() {
       e.preventDefault();
       void file.text().then((rawText) => {
         setCustomCsv({ fileName: file.name, rawText });
-        setSource("csv");
       });
     };
     window.addEventListener("dragenter", onDragEnter);
@@ -258,192 +248,263 @@ export function App() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleLoadCsv = (fileName: string, rawText: string) => {
-    setCustomCsv({ fileName, rawText });
-    setSource("csv");
+  const handleLoadSample = () => {
+    const rawText = generateSampleBlendCsv(snapshot);
+    setCustomCsv({ fileName: `sample-d1-d7-blend-${snapshot.id}.csv`, rawText });
   };
-
-  const forecastProse = usingCustomCsv
-    ? customCsv!.fileName
-    : source === "d7"
-      ? "last week's prices (D-7)"
-      : "yesterday's prices (D-1)";
-
-  const partialCoverageNote =
-    summary.daysEvaluated < summary.totalEvalDays
-      ? ` on the ${summary.daysEvaluated} of ${summary.totalEvalDays} days it covers`
-      : "";
 
   const ci = summary.bootstrap.captureRatioCi95;
   const deltaComp = summary.baselineComparison;
   const deltaEurCi = summary.bootstrap.deltaEurPerMwCi95;
-  const deltaCapCi = summary.bootstrap.deltaCaptureRatioCi95;
-  const showDeltaLine = (source === "d7" || usingCustomCsv) && deltaComp && deltaEurCi && deltaCapCi;
+  const showDelta = (baseline === "d7" || usingCustomCsv) && deltaComp && deltaEurCi;
+  const rteCompact = rteStr === "0.9025" ? "90.3%" : `${Math.round(Number(rteStr) * 100)}%`;
 
   return (
-    <main className={`page ${windowDragging ? "is-window-dragging" : ""}`}>
-      <header className="masthead">
-        <div className="masthead-brand">
+    <main className={`shell ${windowDragging ? "is-window-dragging" : ""}`}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv,.txt,text/csv,text/plain"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void file.text().then((rawText) => setCustomCsv({ fileName: file.name, rawText }));
+          }
+          e.target.value = "";
+        }}
+      />
+
+      <header className="topbar">
+        <div className="brand">
           <span className="wordmark">foresight-gap</span>
-          <span className="masthead-sub">Day-ahead battery revenue capture instrument</span>
+          <span className="zone-tag">DE-LU · 15m</span>
         </div>
-        <div className="masthead-meta">
-          <span>DE-LU 15-min MTU</span>
-          {import.meta.env.PROD ? (
-            <span
-              className="csp-pill"
-              title="Production build enforces Content-Security-Policy: connect-src 'none'. Local CSV files never leave the browser."
-            >
-              connect-src &apos;none&apos;
-            </span>
-          ) : (
-            <span className="csp-pill" title="Strict CSP connect-src 'none' is injected in production builds">
-              dev mode
-            </span>
-          )}
+        <div className="topbar-right">
+          <span
+            className="local-badge"
+            title={
+              import.meta.env.PROD
+                ? "Production build enforces Content-Security-Policy: connect-src 'none'. Local CSV files never leave the browser."
+                : "Dev mode (strict CSP connect-src 'none' is injected in production builds)"
+            }
+          >
+            <span className="local-dot" />
+            {import.meta.env.PROD ? "Local only" : "Dev"}
+          </span>
+          <button type="button" className="ghost-btn" onClick={() => setDrawerOpen(true)}>
+            Methodology &amp; benchmarks
+          </button>
         </div>
       </header>
 
-      <p className="lead-sentence">
-        In{" "}
-        <InlineParam
-          ariaLabel="Evaluation period"
-          value={periodId}
-          options={PERIOD_OPTIONS}
-          onChange={setPeriodId}
-        />
-        , dispatching on {forecastProse}
-        {partialCoverageNote} earned a 1 MW /{" "}
-        <InlineParam
-          ariaLabel="Battery duration"
-          value={durationStr}
-          options={DURATION_OPTIONS}
-          onChange={setDurationStr}
-        />{" "}
-        battery (
-        <InlineParam
-          ariaLabel="Round-trip efficiency"
-          value={rteStr}
-          options={RTE_OPTIONS}
-          onChange={setRteStr}
-        />
-        ,{" "}
-        <InlineParam
-          ariaLabel="Maximum daily cycles"
-          value={cyclesStr}
-          options={CYCLES_OPTIONS}
-          onChange={setCyclesStr}
-        />
-        ,{" "}
-        <InlineParam
-          ariaLabel="State of charge window"
-          value={socStr}
-          options={SOC_OPTIONS}
-          onChange={setSocStr}
-        />
-        ) <span className="num">{fmtEur(summary.capturedEurPerMw)}/MW</span>, which is{" "}
-        <span className="num">{fmtPct(summary.captureRatio)}</span> of the{" "}
-        <span className="num">{fmtEur(summary.perfectEurPerMw)}/MW</span> perfect foresight allowed{" "}
-        <span className="ci">
-          (95% CI: {fmtPct(ci[0])} to {fmtPct(ci[1])})
-        </span>
-        . A better forecast is competing for the remaining{" "}
-        <span className="num">{fmtEur(summary.remainingGapEurPerMw)}/MW</span>.
-      </p>
+      <div className="toolbar">
+        <div className="toolbar-left">
+          <div className="range-group" role="group" aria-label="Evaluation period">
+            {SNAPSHOTS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                aria-pressed={periodId === s.id}
+                className={`range-btn ${periodId === s.id ? "is-active" : ""}`}
+                onClick={() => setPeriodId(s.id)}
+              >
+                {PERIOD_LABELS[s.id]}
+              </button>
+            ))}
+          </div>
 
-      {showDeltaLine && (
-        <p className="lead-delta">
-          Paired against D-1 persistence over {summary.daysEvaluated} days:{" "}
-          <span className={deltaComp.deltaEurPerMw >= 0 ? "delta-pos" : "delta-neg"}>
-            {fmtSignedEur(deltaComp.deltaEurPerMw)}/MW
-          </span>{" "}
-          (
-          {deltaComp.deltaCaptureRatio >= 0 ? "+" : ""}
-          {(deltaComp.deltaCaptureRatio * 100).toFixed(1)} pp, paired 95% CI:{" "}
-          {fmtSignedEur(deltaEurCi[0])} to {fmtSignedEur(deltaEurCi[1])}/MW).
-        </p>
-      )}
+          <span className="toolbar-divider" aria-hidden="true" />
 
-      <div className="metric-strip">
-        <div className="metric-items">
-          <span>
-            MAE <strong>€{summary.maeEurMwh.toFixed(2)}/MWh</strong>
-          </span>
-          <span>
-            Top-5% spike MAE <strong>€{summary.top5PctSpikeMaeEurMwh.toFixed(1)}/MWh</strong>
-          </span>
-          <span>
-            Spread-weighted Spearman{" "}
-            <strong>{summary.spreadWeightedSpearman.toFixed(3)}</strong>
-          </span>
-          <span>
-            Cycling <strong>{summary.meanCyclesPerDay.toFixed(2)}/d</strong>
-          </span>
-        </div>
-        <div className="provenance-tags">
-          <span className="prov-tag">
-            <span className="prov-dot prov-dot-measured" />
-            Measured: SMARD.de (CC BY 4.0)
-          </span>
-          <span className="prov-tag">
-            <span className="prov-dot prov-dot-computed" />
-            Computed: lattice DP
-          </span>
-        </div>
-      </div>
-
-      <div className="source-bar">
-        <div className="segmented" role="tablist" aria-label="Forecast source">
           <button
             type="button"
-            role="tab"
-            aria-selected={source === "d1"}
-            className={`seg-btn ${source === "d1" ? "is-active" : ""}`}
-            onClick={() => setSource("d1")}
+            className={`spec-toggle ${specOpen ? "is-open" : ""}`}
+            aria-expanded={specOpen}
+            onClick={() => setSpecOpen((v) => !v)}
           >
-            D-1 persistence
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "d7"}
-            className={`seg-btn ${source === "d7" ? "is-active" : ""}`}
-            onClick={() => setSource("d7")}
-          >
-            D-7 persistence
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "csv"}
-            className={`seg-btn ${source === "csv" ? "is-active" : ""}`}
-            onClick={() => setSource("csv")}
-          >
-            {customCsv ? `CSV: ${customCsv.fileName}` : "Your forecast CSV (local)"}
+            <span>
+              1 MW / {durationStr}h · {rteCompact} · {cyclesStr}c
+            </span>
+            <span className="chevron" aria-hidden="true">
+              &#9662;
+            </span>
           </button>
         </div>
 
-        <div className="source-actions">
-          <button type="button" className="text-action" onClick={handleDownloadTemplate}>
-            Download 15-min CSV template
+        <div className="toolbar-right">
+          {!usingCustomCsv && (
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => setBaseline((b) => (b === "d1" ? "d7" : "d1"))}
+              title="Toggle built-in persistence baseline between yesterday (D-1) and last week (D-7)"
+            >
+              Baseline: {baseline === "d1" ? "D-1" : "D-7"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={handleLoadSample}
+            title="Scores a strictly leakage-free 50/50 blend of D-1 and D-7 prices through the local CSV parser"
+          >
+            Try sample
+          </button>
+          <button type="button" className="ghost-btn" onClick={handleDownloadTemplate}>
+            Template
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {customCsv ? "Replace CSV" : "Score CSV"}
           </button>
         </div>
       </div>
 
-      {source === "csv" && (
-        <CsvDropControl
-          snapshot={snapshot}
-          fileName={customCsv?.fileName ?? null}
-          parsed={csvParseState.parsed}
-          error={csvParseState.error}
-          onLoadCsv={handleLoadCsv}
-          onClearCsv={() => {
-            setCustomCsv(null);
-            setSource("d1");
-          }}
-          onDownloadTemplate={handleDownloadTemplate}
-        />
+      {specOpen && (
+        <div className="spec-panel" aria-label="Battery parameters">
+          <div className="spec-group">
+            <span className="spec-label">Duration</span>
+            <div className="pill-row">
+              {DURATIONS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`pill-btn ${durationStr === d ? "is-active" : ""}`}
+                  onClick={() => setDurationStr(d)}
+                >
+                  {d}h
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="spec-group">
+            <span className="spec-label">RTE</span>
+            <div className="pill-row">
+              {RTES.map((r) => (
+                <button
+                  key={r.value}
+                  type="button"
+                  className={`pill-btn ${rteStr === r.value ? "is-active" : ""}`}
+                  onClick={() => setRteStr(r.value)}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="spec-group">
+            <span className="spec-label">Cycles/d</span>
+            <div className="pill-row">
+              {CYCLES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`pill-btn ${cyclesStr === c ? "is-active" : ""}`}
+                  onClick={() => setCyclesStr(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="spec-group">
+            <span className="spec-label">SoC</span>
+            <div className="pill-row">
+              {SOCS.map((s) => (
+                <button
+                  key={s.value}
+                  type="button"
+                  className={`pill-btn ${socStr === s.value ? "is-active" : ""}`}
+                  onClick={() => setSocStr(s.value)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
+
+      {customCsv && (
+        <div className="csv-banner">
+          <div className="csv-status">
+            {csvParseState.parsed ? (
+              <>
+                <strong>{customCsv.fileName}</strong> · {csvParseState.parsed.matchedDays}/
+                {csvParseState.parsed.totalEvalDays} days matched locally
+                {csvParseState.parsed.warnings.length > 0 && (
+                  <span className="csv-inline-warn">
+                    {" "}
+                    · {csvParseState.parsed.warnings.join(" ")}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="csv-inline-error">
+                <strong>{customCsv.fileName}:</strong> {csvParseState.error}
+              </span>
+            )}
+          </div>
+          <button type="button" className="ghost-btn" onClick={() => setCustomCsv(null)}>
+            Clear CSV
+          </button>
+        </div>
+      )}
+
+      <section className="kpi-strip" aria-label="Period revenue capture summary">
+        <div>
+          <div className="kpi-label">
+            Revenue capture
+            {summary.daysEvaluated < summary.totalEvalDays && (
+              <span className="partial-pill">
+                {summary.daysEvaluated}/{summary.totalEvalDays}d
+              </span>
+            )}
+          </div>
+          <div className="kpi-value">{fmtPct(summary.captureRatio)}</div>
+          <div className="kpi-sub">
+            95% CI {fmtPct(ci[0])}–{fmtPct(ci[1])}
+          </div>
+        </div>
+
+        <div>
+          <div className="kpi-label">Foresight gap</div>
+          <div className="kpi-value">{fmtEur(summary.remainingGapEurPerMw)}/MW</div>
+          <div className="kpi-sub">
+            {fmtEur(summary.capturedEurPerMw)} / {fmtEur(summary.perfectEurPerMw)} perfect
+          </div>
+        </div>
+
+        <div>
+          <div className="kpi-label">SW Spearman</div>
+          <div className="kpi-value">{summary.spreadWeightedSpearman.toFixed(3)}</div>
+          <div className="kpi-sub">
+            MAE €{summary.maeEurMwh.toFixed(1)} · Spike €{summary.top5PctSpikeMaeEurMwh.toFixed(0)}
+          </div>
+        </div>
+
+        {showDelta && (
+          <div>
+            <div className="kpi-label">vs. D-1 (paired)</div>
+            <div
+              className={`kpi-value ${deltaComp.deltaEurPerMw >= 0 ? "is-gain" : "is-loss"}`}
+            >
+              {fmtSignedEur(deltaComp.deltaEurPerMw)}/MW
+            </div>
+            <div className="kpi-sub">
+              {deltaComp.deltaCaptureRatio >= 0 ? "+" : ""}
+              {(deltaComp.deltaCaptureRatio * 100).toFixed(1)} pp · CI{" "}
+              {fmtSignedEur(deltaEurCi[0])} to {fmtSignedEur(deltaEurCi[1])}
+            </div>
+          </div>
+        )}
+      </section>
 
       <DayStrip
         days={summary.days}
@@ -478,7 +539,21 @@ export function App() {
         isWorstGapDay={activeDay.date === worstGapDate}
       />
 
-      <PublishedContext snapshot={snapshot} />
+      <footer className="micro-footer">
+        <span>
+          Drop a forecast CSV anywhere to score locally · Measured: SMARD.de (CC BY 4.0) via
+          Energy-Charts · MIT
+        </span>
+        <button type="button" className="micro-link" onClick={() => setDrawerOpen(true)}>
+          Published studies &amp; provenance &rarr;
+        </button>
+      </footer>
+
+      <PublishedContext
+        snapshot={snapshot}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+      />
     </main>
   );
 }

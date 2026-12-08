@@ -408,3 +408,28 @@ export function generateCsvTemplate(snapshot: PriceSnapshot): string {
 
   return `${lines.join("\n")}\n`;
 }
+
+/**
+ * Generates a strictly leakage-free example CSV using a 50/50 blend of D-1 and D-7
+ * actual prices so users can immediately test the local CSV parser and paired bootstrap
+ * without uploading proprietary forecasts or mocking a vendor curve.
+ */
+export function generateSampleBlendCsv(snapshot: PriceSnapshot): string {
+  const evalDays = getEvalDays(snapshot);
+  const d1 = buildPersistenceForecast(snapshot, 1);
+  const d7 = buildPersistenceForecast(snapshot, 7);
+  const lines = ["timestamp_utc,forecast_eur_mwh"];
+
+  for (const day of evalDays) {
+    const p1 = d1.get(day.date);
+    const p7 = d7.get(day.date);
+    if (!p1 || !p7) continue;
+    for (let i = 0; i < day.unixSeconds.length; i++) {
+      const iso = new Date(day.unixSeconds[i]! * 1000).toISOString();
+      const val = (0.5 * (p1[i] ?? 0) + 0.5 * (p7[i] ?? 0)).toFixed(2);
+      lines.push(`${iso},${val}`);
+    }
+  }
+
+  return `${lines.join("\n")}\n`;
+}

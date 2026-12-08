@@ -12,19 +12,19 @@ interface DayDetailProps {
   readonly isWorstGapDay: boolean;
 }
 
-const WIDTH = 904;
-const PRICE_TOP = 18;
-const PRICE_H = 166;
+const WIDTH = 936;
+const PRICE_TOP = 16;
+const PRICE_H = 160;
 const PRICE_BOTTOM = PRICE_TOP + PRICE_H;
 
-const TRACK1_TOP = PRICE_BOTTOM + 24;
-const TRACK_H = 38;
-const TRACK2_TOP = TRACK1_TOP + TRACK_H + 18;
+const TRACK1_TOP = PRICE_BOTTOM + 22;
+const TRACK_H = 34;
+const TRACK2_TOP = TRACK1_TOP + TRACK_H + 16;
 const TRACK2_BOTTOM = TRACK2_TOP + TRACK_H;
-const HEIGHT = TRACK2_BOTTOM + 24;
+const HEIGHT = TRACK2_BOTTOM + 22;
 
-const PAD_LEFT = 52;
-const PAD_RIGHT = 64;
+const PAD_LEFT = 48;
+const PAD_RIGHT = 60;
 
 const BERLIN_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Berlin",
@@ -136,7 +136,6 @@ export function DayDetail({
     [day.forecastPrices, n, yMin, yMax],
   );
 
-  // Compute max absolute MW for track scaling
   const maxPowerMw = useMemo(() => {
     let m = 1;
     for (let i = 0; i < n; i++) {
@@ -149,7 +148,6 @@ export function DayDetail({
   }, [day, n]);
 
   const hourTicks = useMemo(() => {
-    // Pick exact Europe/Berlin on-the-hour ticks (works cleanly on 92- and 100-interval DST days)
     const wanted = new Set(["00:00", "06:00", "12:00", "18:00"]);
     const out: Array<{ x: number; label: string }> = [];
     const seen = new Set<string>();
@@ -164,7 +162,6 @@ export function DayDetail({
     return out;
   }, [day.unixSeconds, n, plotW]);
 
-  // Direct end-of-line label positions with simple anti-overlap nudge
   const lastActualY = yOfPrice(day.actualPrices[n - 1] ?? 0);
   const lastForecastY = yOfPrice(day.forecastPrices[n - 1] ?? 0);
   let actualLabelY = lastActualY;
@@ -181,12 +178,7 @@ export function DayDetail({
 
   const slotW = plotW / Math.max(1, n);
   const zeroPriceY = yOfPrice(0);
-  const dstNote =
-    n === 92
-      ? "92 intervals (DST spring forward)"
-      : n === 100
-        ? "100 intervals (DST fall back)"
-        : "96 x 15-min";
+  const dstBadge = n === 92 ? "DST · 92 MTU" : n === 100 ? "DST · 100 MTU" : null;
 
   const describeMw = (mw: number): string => {
     if (mw > 0.01) return `charge +${mw.toFixed(2)} MW`;
@@ -195,43 +187,41 @@ export function DayDetail({
   };
 
   return (
-    <section className="viz-section" aria-label="Selected day prices and battery dispatch">
-      <div className="viz-header">
-        <div className="day-nav-bar">
-          <h2 className="viz-title">{day.date}</h2>
-          <span className="viz-hint">({dstNote})</span>
-          <button
-            type="button"
-            className="day-nav-btn"
-            onClick={onPrev}
-            disabled={!hasPrev}
-            aria-label="Previous day"
-          >
-            &larr;
-          </button>
-          <button
-            type="button"
-            className="day-nav-btn"
-            onClick={onNext}
-            disabled={!hasNext}
-            aria-label="Next day"
-          >
-            &rarr;
-          </button>
-          {!isWorstGapDay && (
-            <button type="button" className="day-nav-btn" onClick={onJumpWorstGap}>
-              Jump to largest gap
+    <section className="panel" aria-label="Selected day prices and battery dispatch">
+      <div className="panel-head">
+        <div className="panel-title-group">
+          <h2 className="panel-title">{day.date}</h2>
+          {dstBadge && <span className="zone-tag">{dstBadge}</span>}
+          <div className="day-nav">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onPrev}
+              disabled={!hasPrev}
+              aria-label="Previous day"
+            >
+              &larr;
             </button>
-          )}
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onNext}
+              disabled={!hasNext}
+              aria-label="Next day"
+            >
+              &rarr;
+            </button>
+            {!isWorstGapDay && (
+              <button type="button" className="icon-btn" onClick={onJumpWorstGap}>
+                Worst gap
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="day-stats">
+        <div className="day-metrics">
           <span>
-            Spread <strong>€{Math.round(day.spreadEurMwh)}/MWh</strong>
-          </span>
-          <span>
-            Captured <strong>€{Math.round(day.forecastSchedule.revenueEurPerMw)}</strong> / €
-            {Math.round(day.perfectSchedule.revenueEurPerMw)}/MW
+            Spread <strong>€{Math.round(day.spreadEurMwh)}</strong>
           </span>
           <span>
             Gap{" "}
@@ -240,8 +230,7 @@ export function DayDetail({
             </strong>
           </span>
           <span>
-            Spearman{" "}
-            <strong>{Number.isFinite(day.spearman) ? day.spearman.toFixed(2) : "n/a"}</strong>
+            &rho; <strong>{Number.isFinite(day.spearman) ? day.spearman.toFixed(2) : "n/a"}</strong>
           </span>
           <span>
             MAE <strong>€{day.maeEurMwh.toFixed(1)}</strong>
@@ -267,240 +256,224 @@ export function DayDetail({
             setHoverIdx(idx);
           }}
         >
-        {/* Negative-price shaded band */}
-        {hasNegative && zeroPriceY < PRICE_BOTTOM && (
-          <rect
-            x={PAD_LEFT}
-            y={zeroPriceY}
-            width={plotW}
-            height={PRICE_BOTTOM - zeroPriceY}
-            fill="var(--negative-tint)"
-          />
-        )}
+          {hasNegative && zeroPriceY < PRICE_BOTTOM && (
+            <rect
+              x={PAD_LEFT}
+              y={zeroPriceY}
+              width={plotW}
+              height={PRICE_BOTTOM - zeroPriceY}
+              fill="var(--negative-tint)"
+            />
+          )}
 
-        {/* Horizontal gridlines and price labels */}
-        {yTicks.map((tick) => {
-          const y = yOfPrice(tick);
-          const isZero = tick === 0;
-          return (
-            <g key={tick}>
-              <line
-                x1={PAD_LEFT}
-                x2={PAD_LEFT + plotW}
-                y1={y}
-                y2={y}
-                stroke={isZero ? "var(--rule-strong)" : "var(--rule)"}
-                strokeDasharray={isZero ? undefined : "2 3"}
-              />
-              <text x={PAD_LEFT - 8} y={y + 3.5} textAnchor="end" className="chart-axis-text">
-                {tick < 0 ? `-€${Math.abs(tick)}` : `€${tick}`}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Forecast curve (dashed steel cobalt so overlap never hides actual) */}
-        <path
-          d={forecastPath}
-          fill="none"
-          stroke="var(--forecast-line)"
-          strokeWidth={1.45}
-          strokeDasharray="4 3"
-          opacity={0.92}
-        />
-
-        {/* Actual measured price curve (crisp black ink) */}
-        <path d={actualPath} fill="none" stroke="var(--ink)" strokeWidth={1.8} />
-
-        {/* Direct peak price callout on actual curve */}
-        {(() => {
-          const px = xOfIdx(peakActualIdx + 0.5);
-          const py = yOfPrice(peakActualVal);
-          const anchor = px > PAD_LEFT + plotW - 95 ? "end" : px < PAD_LEFT + 95 ? "start" : "middle";
-          const dx = anchor === "end" ? -6 : anchor === "start" ? 6 : 0;
-          return (
-            <g>
-              <circle cx={px} cy={py} r={2.8} fill="var(--ink)" />
-              <text
-                x={px + dx}
-                y={Math.max(11, py - 6)}
-                textAnchor={anchor}
-                className="chart-axis-text"
-                style={{ fill: "var(--ink)", fontWeight: 600 }}
-              >
-                peak €{peakActualVal.toFixed(0)} at{" "}
-                {formatBerlinTime(day.unixSeconds[peakActualIdx] ?? 0)}
-              </text>
-            </g>
-          );
-        })()}
-
-        {/* Direct end-of-line series labels (no legend box) */}
-        <text
-          x={PAD_LEFT + plotW + 6}
-          y={actualLabelY + 4}
-          className="chart-direct-label"
-          fill="var(--ink)"
-        >
-          Actual
-        </text>
-        <text
-          x={PAD_LEFT + plotW + 6}
-          y={forecastLabelY + 4}
-          className="chart-direct-label"
-          fill="var(--forecast-line)"
-        >
-          Forecast
-        </text>
-
-        {/* Dispatch Track 1: Forecast schedule */}
-        <g>
-          <text
-            x={PAD_LEFT}
-            y={TRACK1_TOP - 5}
-            className="chart-axis-text"
-            style={{ fill: "var(--ink-secondary)", fontWeight: 500 }}
-          >
-            {forecastLabel} dispatch (up: charge, down: discharge)
-          </text>
-          <line
-            x1={PAD_LEFT}
-            x2={PAD_LEFT + plotW}
-            y1={TRACK1_TOP + TRACK_H / 2}
-            y2={TRACK1_TOP + TRACK_H / 2}
-            stroke="var(--rule-strong)"
-          />
-          {Array.from(day.forecastSchedule.gridImportMw).map((mw, idx) => {
-            if (Math.abs(mw) < 1e-4) return null;
-            const halfH = TRACK_H / 2 - 2;
-            const h = (Math.abs(mw) / maxPowerMw) * halfH;
-            const midY = TRACK1_TOP + TRACK_H / 2;
-            const y = mw > 0 ? midY - h : midY;
+          {yTicks.map((tick) => {
+            const y = yOfPrice(tick);
+            const isZero = tick === 0;
             return (
-              <rect
-                key={idx}
-                x={xOfIdx(idx) + 0.5}
-                y={y}
-                width={Math.max(1.5, slotW - 1)}
-                height={h}
-                fill={mw > 0 ? "var(--charge)" : "var(--discharge)"}
-                opacity={0.9}
-              />
+              <g key={tick}>
+                <line
+                  x1={PAD_LEFT}
+                  x2={PAD_LEFT + plotW}
+                  y1={y}
+                  y2={y}
+                  stroke={isZero ? "var(--border-strong)" : "var(--border)"}
+                  strokeDasharray={isZero ? undefined : "2 3"}
+                />
+                <text x={PAD_LEFT - 8} y={y + 3.5} textAnchor="end" className="chart-axis-text">
+                  {tick < 0 ? `-€${Math.abs(tick)}` : `€${tick}`}
+                </text>
+              </g>
             );
           })}
-          <text
-            x={PAD_LEFT + plotW + 6}
-            y={TRACK1_TOP + TRACK_H / 2 + 4}
-            className="chart-axis-text"
-          >
-            {day.forecastSchedule.cyclesUsed.toFixed(2)} cyc
-          </text>
-        </g>
 
-        {/* Dispatch Track 2: Perfect foresight reference */}
-        <g>
-          <text
-            x={PAD_LEFT}
-            y={TRACK2_TOP - 5}
-            className="chart-axis-text"
-            style={{ fill: "var(--ink-muted)" }}
-          >
-            Perfect foresight dispatch (reference)
-          </text>
-          <line
-            x1={PAD_LEFT}
-            x2={PAD_LEFT + plotW}
-            y1={TRACK2_TOP + TRACK_H / 2}
-            y2={TRACK2_TOP + TRACK_H / 2}
-            stroke="var(--rule)"
+          <path
+            d={forecastPath}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth={1.45}
+            strokeDasharray="4 3"
+            opacity={0.9}
           />
-          {Array.from(day.perfectSchedule.gridImportMw).map((mw, idx) => {
-            if (Math.abs(mw) < 1e-4) return null;
-            const halfH = TRACK_H / 2 - 2;
-            const h = (Math.abs(mw) / maxPowerMw) * halfH;
-            const midY = TRACK2_TOP + TRACK_H / 2;
-            const y = mw > 0 ? midY - h : midY;
+          <path d={actualPath} fill="none" stroke="var(--ink)" strokeWidth={1.75} />
+
+          {(() => {
+            const px = xOfIdx(peakActualIdx + 0.5);
+            const py = yOfPrice(peakActualVal);
+            const anchor = px > PAD_LEFT + plotW - 95 ? "end" : px < PAD_LEFT + 95 ? "start" : "middle";
+            const dx = anchor === "end" ? -6 : anchor === "start" ? 6 : 0;
             return (
-              <rect
-                key={idx}
-                x={xOfIdx(idx) + 0.5}
-                y={y}
-                width={Math.max(1.5, slotW - 1)}
-                height={h}
-                fill={mw > 0 ? "var(--charge)" : "var(--discharge)"}
-                opacity={0.48}
-              />
+              <g>
+                <circle cx={px} cy={py} r={2.8} fill="var(--ink)" />
+                <text
+                  x={px + dx}
+                  y={Math.max(10, py - 6)}
+                  textAnchor={anchor}
+                  className="chart-axis-text"
+                  style={{ fill: "var(--ink)", fontWeight: 600 }}
+                >
+                  €{peakActualVal.toFixed(0)} · {formatBerlinTime(day.unixSeconds[peakActualIdx] ?? 0)}
+                </text>
+              </g>
             );
-          })}
+          })()}
+
           <text
             x={PAD_LEFT + plotW + 6}
-            y={TRACK2_TOP + TRACK_H / 2 + 4}
-            className="chart-axis-text"
+            y={actualLabelY + 4}
+            className="chart-direct-label"
+            fill="var(--ink)"
           >
-            {day.perfectSchedule.cyclesUsed.toFixed(2)} cyc
+            Actual
           </text>
-        </g>
+          <text
+            x={PAD_LEFT + plotW + 6}
+            y={forecastLabelY + 4}
+            className="chart-direct-label"
+            fill="var(--accent)"
+          >
+            Forecast
+          </text>
 
-        {/* Interactive crosshair across price curve and both dispatch tracks */}
-        {hoverIdx !== null && (
-          <g pointerEvents="none">
+          {/* Forecast dispatch track */}
+          <g>
+            <text
+              x={PAD_LEFT}
+              y={TRACK1_TOP - 5}
+              className="chart-axis-text"
+              style={{ fill: "var(--ink-secondary)" }}
+            >
+              {forecastLabel} · charge (teal) / discharge (orange)
+            </text>
             <line
-              x1={xOfIdx(hoverIdx + 0.5)}
-              x2={xOfIdx(hoverIdx + 0.5)}
-              y1={PRICE_TOP}
-              y2={TRACK2_BOTTOM}
-              stroke="var(--ink-muted)"
-              strokeDasharray="2 2"
+              x1={PAD_LEFT}
+              x2={PAD_LEFT + plotW}
+              y1={TRACK1_TOP + TRACK_H / 2}
+              y2={TRACK1_TOP + TRACK_H / 2}
+              stroke="var(--border-strong)"
             />
-            <circle
-              cx={xOfIdx(hoverIdx + 0.5)}
-              cy={yOfPrice(day.actualPrices[hoverIdx]!)}
-              r={3.5}
-              fill="var(--ink)"
-            />
-            <circle
-              cx={xOfIdx(hoverIdx + 0.5)}
-              cy={yOfPrice(day.forecastPrices[hoverIdx]!)}
-              r={3}
-              fill="var(--forecast-line)"
-            />
+            {Array.from(day.forecastSchedule.gridImportMw).map((mw, idx) => {
+              if (Math.abs(mw) < 1e-4) return null;
+              const halfH = TRACK_H / 2 - 2;
+              const h = (Math.abs(mw) / maxPowerMw) * halfH;
+              const midY = TRACK1_TOP + TRACK_H / 2;
+              const y = mw > 0 ? midY - h : midY;
+              return (
+                <rect
+                  key={idx}
+                  x={xOfIdx(idx) + 0.5}
+                  y={y}
+                  width={Math.max(1.6, slotW - 1)}
+                  height={h}
+                  fill={mw > 0 ? "var(--charge)" : "var(--discharge)"}
+                  opacity={0.92}
+                  rx={0.5}
+                />
+              );
+            })}
+            <text
+              x={PAD_LEFT + plotW + 6}
+              y={TRACK1_TOP + TRACK_H / 2 + 3.5}
+              className="chart-axis-text"
+            >
+              {day.forecastSchedule.cyclesUsed.toFixed(2)}c
+            </text>
           </g>
-        )}
 
-        {/* Shared time axis */}
-        {hourTicks.map((t, pos) => (
-          <text
-            key={pos}
-            x={t.x}
-            y={HEIGHT - 4}
-            textAnchor={pos === 0 ? "start" : pos === hourTicks.length - 1 ? "end" : "middle"}
-            className="chart-axis-text"
-          >
-            {t.label}
+          {/* Perfect foresight reference track */}
+          <g>
+            <text x={PAD_LEFT} y={TRACK2_TOP - 5} className="chart-axis-text">
+              Perfect foresight
+            </text>
+            <line
+              x1={PAD_LEFT}
+              x2={PAD_LEFT + plotW}
+              y1={TRACK2_TOP + TRACK_H / 2}
+              y2={TRACK2_TOP + TRACK_H / 2}
+              stroke="var(--border)"
+            />
+            {Array.from(day.perfectSchedule.gridImportMw).map((mw, idx) => {
+              if (Math.abs(mw) < 1e-4) return null;
+              const halfH = TRACK_H / 2 - 2;
+              const h = (Math.abs(mw) / maxPowerMw) * halfH;
+              const midY = TRACK2_TOP + TRACK_H / 2;
+              const y = mw > 0 ? midY - h : midY;
+              return (
+                <rect
+                  key={idx}
+                  x={xOfIdx(idx) + 0.5}
+                  y={y}
+                  width={Math.max(1.6, slotW - 1)}
+                  height={h}
+                  fill={mw > 0 ? "var(--charge)" : "var(--discharge)"}
+                  opacity={0.42}
+                  rx={0.5}
+                />
+              );
+            })}
+            <text
+              x={PAD_LEFT + plotW + 6}
+              y={TRACK2_TOP + TRACK_H / 2 + 3.5}
+              className="chart-axis-text"
+            >
+              {day.perfectSchedule.cyclesUsed.toFixed(2)}c
+            </text>
+          </g>
+
+          {hoverIdx !== null && (
+            <g pointerEvents="none">
+              <line
+                x1={xOfIdx(hoverIdx + 0.5)}
+                x2={xOfIdx(hoverIdx + 0.5)}
+                y1={PRICE_TOP}
+                y2={TRACK2_BOTTOM}
+                stroke="var(--ink-muted)"
+                strokeDasharray="2 2"
+              />
+              <circle
+                cx={xOfIdx(hoverIdx + 0.5)}
+                cy={yOfPrice(day.actualPrices[hoverIdx]!)}
+                r={3.5}
+                fill="var(--ink)"
+              />
+              <circle
+                cx={xOfIdx(hoverIdx + 0.5)}
+                cy={yOfPrice(day.forecastPrices[hoverIdx]!)}
+                r={3}
+                fill="var(--accent)"
+              />
+            </g>
+          )}
+
+          {hourTicks.map((t, pos) => (
+            <text
+              key={pos}
+              x={t.x}
+              y={HEIGHT - 4}
+              textAnchor={pos === 0 ? "start" : pos === hourTicks.length - 1 ? "end" : "middle"}
+              className="chart-axis-text"
+            >
+              {t.label}
+            </text>
+          ))}
+          <text x={PAD_LEFT + plotW + 6} y={HEIGHT - 4} className="chart-axis-text">
+            Berlin
           </text>
-        ))}
-        <text
-          x={PAD_LEFT + plotW + 6}
-          y={HEIGHT - 4}
-          className="chart-axis-text"
-        >
-          Berlin
-        </text>
         </svg>
       </div>
 
-      {/* Fixed-height single-line scrub readout */}
-      <div className="chart-readout">
+      <div className="scrub-bar">
         {hoverIdx !== null ? (
-          <>
-            {formatBerlinTime(day.unixSeconds[hoverIdx] ?? 0)} CET/CEST | Actual €
-            {(day.actualPrices[hoverIdx] ?? 0).toFixed(2)}/MWh | Forecast €
-            {(day.forecastPrices[hoverIdx] ?? 0).toFixed(2)}/MWh | Forecast:{" "}
-            {describeMw(day.forecastSchedule.gridImportMw[hoverIdx] ?? 0)} | Perfect:{" "}
-            {describeMw(day.perfectSchedule.gridImportMw[hoverIdx] ?? 0)}
-          </>
+          <span>
+            {formatBerlinTime(day.unixSeconds[hoverIdx] ?? 0)} · Actual €
+            {(day.actualPrices[hoverIdx] ?? 0).toFixed(2)} · Forecast €
+            {(day.forecastPrices[hoverIdx] ?? 0).toFixed(2)} ·{" "}
+            {describeMw(day.forecastSchedule.gridImportMw[hoverIdx] ?? 0)} (perfect:{" "}
+            {describeMw(day.perfectSchedule.gridImportMw[hoverIdx] ?? 0)})
+          </span>
         ) : (
-          <>Move pointer across the day to read 15-minute prices and dispatch actions. Use left/right arrow keys to step days.</>
+          <span className="scrub-hint">
+            Hover chart for 15-minute prices and dispatch. Left/right arrows step days.
+          </span>
         )}
       </div>
     </section>
